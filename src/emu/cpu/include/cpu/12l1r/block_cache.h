@@ -53,6 +53,10 @@ namespace eka2l1::arm::r12l1 {
         std::uint32_t inst_count_;
 
         bool thumb_;
+#ifdef __vita__
+        // Discard this decision with the rest of the block on code invalidation.
+        bool vita_rgb565_ = false;
+#endif
 
         std::vector<block_link> links_;
 
