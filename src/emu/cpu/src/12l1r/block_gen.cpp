@@ -2,6 +2,7 @@ extern "C" void vita_perf_add_mem();
 #ifdef __vita__
 #include <chrono>
 extern "C" unsigned *vita_hot_slot(unsigned, unsigned, unsigned **);
+extern "C" bool vita_trace_arm_block(unsigned);
 extern "C" void vita_perf_add_comp(unsigned long long us);
 #endif
 #include <cstdio>
@@ -956,6 +957,16 @@ namespace eka2l1::arm::r12l1 {
             ADD(ALWAYS_SCRATCH2, ALWAYS_SCRATCH2, 1);
             STR(ALWAYS_SCRATCH2, ALWAYS_SCRATCH1, 0);
         }
+
+        // Capture at translation, never issue a host call per loop iteration.
+        const bool trace_arm = hot_length && !is_thumb && vita_trace_arm_block(addr);
+        struct OpTrace {
+            unsigned word;
+            unsigned emitted_bytes;
+            const char *name;
+        };
+        OpTrace ops[32];
+        unsigned op_count = 0;
 #endif
         // Restore CPSR here.
         mark("Before CPSR restore");
@@ -991,6 +1002,8 @@ namespace eka2l1::arm::r12l1 {
 #endif
 
 #ifdef __vita__
+            const auto *op_begin = trace_arm ? get_code_pointer() : nullptr;
+            const char *op_name = "UDF";
             if (report && ++inst_count <= 32) {
                 if (FILE *f = static_cast<FILE *>(nullptr)) {
                     fprintf(f,
@@ -1018,8 +1031,14 @@ namespace eka2l1::arm::r12l1 {
             } else {
                 // ARM decoding. NEON -> VFP -> ARM
                 if (auto decoder = decode_vfp<arm_translate_visitor>(inst)) {
+#ifdef __vita__
+                    if (trace_arm) op_name = decoder->get().get_name();
+#endif
                     should_continue = decoder->get().call(static_cast<arm_translate_visitor &>(*visitor), inst);
                 } else if (auto decoder = decode_arm<arm_translate_visitor>(inst)) {
+#ifdef __vita__
+                    if (trace_arm) op_name = decoder->get().get_name();
+#endif
                     should_continue = decoder->get().call(static_cast<arm_translate_visitor &>(*visitor), inst);
                 } else {
                     should_continue = static_cast<arm_translate_visitor &>(*visitor).arm_UDF();
@@ -1028,10 +1047,12 @@ namespace eka2l1::arm::r12l1 {
                 inst_size = 4;
             }
 
-#ifdef __vita__
-            if (hot_length) ++*hot_length;
-#endif
             visitor->cycle_next(inst_size);
+#ifdef __vita__
+            if (trace_arm && op_count < 32 && op_count < block->inst_count_) {
+                ops[op_count++] = {inst, static_cast<unsigned>(get_code_pointer() - op_begin), op_name};
+            }
+#endif
         } while (should_continue);
 
         mark("Finalizing block");
@@ -1049,6 +1070,22 @@ namespace eka2l1::arm::r12l1 {
 
 #ifdef __vita__
         const auto prof_end = sceKernelGetProcessTimeWide();
+
+        // The decoder can stop before consuming an instruction on condition changes.
+        if (hot_length) *hot_length = block->inst_count_;
+        if (trace_arm) {
+            if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "a")) {
+                std::fprintf(out, "ARM pc=%08X insns=%u host_bytes=%u captured=%u\n",
+                    static_cast<unsigned>(addr), static_cast<unsigned>(block->inst_count_),
+                    static_cast<unsigned>(block->translated_size_), op_count);
+                for (unsigned j = 0; j < op_count; ++j) {
+                    std::fprintf(out, "  %08X %08X emit_bytes=%u %s\n",
+                        static_cast<unsigned>(addr) + 4u * j, ops[j].word, ops[j].emitted_bytes,
+                        ops[j].name ? ops[j].name : "?");
+                }
+                std::fclose(out);
+            }
+        }
 
         ++prof_blocks;
         prof_compile_us += prof_end - prof_begin;
