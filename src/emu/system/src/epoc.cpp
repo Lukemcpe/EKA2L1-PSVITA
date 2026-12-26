@@ -1142,15 +1142,60 @@ namespace eka2l1 {
         // One Vita JIT worker. Generated code retains these addresses across windows.
         static HotBlock *hot_blocks = nullptr;
         static unsigned hot_count = 0, hot_skipped = 0;
-        static constexpr unsigned hot_capacity = 65536;
+        static constexpr unsigned hot_capacity = 131072;
+        // Optional ARM PC in hot.txt. Count this block alone, including re-translations.
+        static HotBlock focus{};
+        struct SliceTotals {
+            unsigned long long run_us = 0, matched_us = 0, mixed_us = 0, ticks = 0;
+            unsigned matched = 0, mixed = 0;
+        };
+        static SliceTotals slices;
+        static unsigned focus_pc(FILE *flag) {
+            char buf[32]{};
+            if (!std::fgets(buf, sizeof(buf), flag)) return 0;
+            unsigned pc = 0;
+            for (unsigned i = 0; i < 8; ++i) {
+                const char c = buf[i];
+                unsigned digit;
+                if ('0' <= c && c <= '9') digit = c - '0';
+                else if ('a' <= c && c <= 'f') digit = c - 'a' + 10;
+                else if ('A' <= c && c <= 'F') digit = c - 'A' + 10;
+                else return 0;
+                pc = pc * 16 + digit;
+            }
+            if (buf[8] && buf[8] != '\r' && buf[8] != '\n') return 0;
+            return (pc & 3u) ? 0 : pc;
+        }
+        static void record_slice(unsigned before, unsigned ticks, unsigned long long us) {
+            if (!focus.pc) return;
+            slices.run_us += us;
+            slices.ticks += ticks;
+            const auto hits = focus.hits - before;
+            if (!hits) return;
+            // Time whole cpu->run calls. A match is a proxy, not per-opcode timing.
+            if (ticks && static_cast<unsigned long long>(hits) * focus.length == ticks) {
+                slices.matched_us += us;
+                ++slices.matched;
+            } else {
+                slices.mixed_us += us;
+                ++slices.mixed;
+            }
+        }
         static bool hot_enabled() {
             static const bool enabled = [] {
                 FILE *flag = std::fopen("ux0:data/eka2l1/hot.txt", "r");
                 if (!flag) return false;
+                focus.pc = focus_pc(flag);
                 std::fclose(flag);
-                hot_blocks = new (std::nothrow) HotBlock[hot_capacity];
+                if (focus.pc) {
+                    hot_blocks = &focus;
+                    hot_count = 1;
+                } else {
+                    hot_blocks = new (std::nothrow) HotBlock[hot_capacity];
+                }
                 if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "w")) {
-                    std::fprintf(out, "Wave108 counters=%s capacity=%u\n", hot_blocks ? "on" : "allocation_failed", hot_capacity);
+                    std::fprintf(out, "Wave109 counters=%s capacity=%u arm_pc=%08X\n",
+                        hot_blocks ? "on" : "allocation_failed", focus.pc ? 1u : hot_capacity, focus.pc);
                     std::fclose(out);
                 }
                 return hot_blocks != nullptr;
@@ -1183,6 +1228,11 @@ namespace eka2l1 {
             if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "a")) {
                 std::fprintf(out, "window_ms=%lld slots=%u skipped_total=%u estimated_insns=%llu\n",
                     static_cast<long long>(ms), hot_count, hot_skipped, total);
+                if (focus.pc) {
+                    std::fprintf(out, "focus_hits=%u len=%u ticks=%llu run_us=%llu matched_us=%llu mixed_us=%llu matched=%u mixed=%u\n",
+                        top[0].hits, focus.length, slices.ticks, slices.run_us, slices.matched_us,
+                        slices.mixed_us, slices.matched, slices.mixed);
+                }
                 for (const auto &b : top) {
                     if (!b.hits) break;
                     std::string module = "?";
@@ -1205,12 +1255,22 @@ namespace eka2l1 {
                 }
                 std::fclose(out);
             }
+            slices = {};
             start = Clock::now();
         }
     }
 
+    extern "C" bool vita_trace_arm_block(unsigned pc) {
+        return focus.pc && focus.pc == pc;
+    }
+
     extern "C" unsigned *vita_hot_slot(unsigned pc, unsigned thumb, unsigned **length) {
         if (!hot_enabled()) return nullptr;
+        if (focus.pc) {
+            if (thumb || pc != focus.pc) return nullptr;
+            *length = &focus.length;
+            return &focus.hits;
+        }
         if (hot_count == hot_capacity) {
             ++hot_skipped;
             return nullptr;
@@ -1300,12 +1360,15 @@ namespace eka2l1 {
         if (to_run != nullptr) {
             if (!should_step) {
 #ifdef __vita__
+                const unsigned before = focus.hits;
                 const auto _perf_cpu_t0 = std::chrono::steady_clock::now();
                 cpu->run(to_run->get_execution_budget());
-                vita_perf_add_loop(static_cast<unsigned long long>(
+                const auto us = static_cast<unsigned long long>(
                     std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - _perf_cpu_t0).count()),
-                    cpu->get_num_instruction_executed(), 1);
+                        std::chrono::steady_clock::now() - _perf_cpu_t0).count());
+                const auto ticks = cpu->get_num_instruction_executed();
+                vita_perf_add_loop(us, ticks, 1);
+                record_slice(before, ticks, us);
 #else
                 cpu->run(to_run->get_execution_budget());
 #endif
