@@ -1,5 +1,6 @@
 #ifdef __vita__
 #include <chrono>
+#include <new>
 extern "C" void vita_perf_add_loop(unsigned long long cpu_us, unsigned long long insns, int active);
 #endif
 #ifdef __vita__
@@ -1133,6 +1134,94 @@ namespace eka2l1 {
         return infos;
     }
 
+#ifdef __vita__
+    namespace {
+        struct HotBlock {
+            unsigned pc, hits, length, thumb;
+        };
+        // One Vita JIT worker. Generated code retains these addresses across windows.
+        static HotBlock *hot_blocks = nullptr;
+        static unsigned hot_count = 0, hot_skipped = 0;
+        static constexpr unsigned hot_capacity = 65536;
+        static bool hot_enabled() {
+            static const bool enabled = [] {
+                FILE *flag = std::fopen("ux0:data/eka2l1/hot.txt", "r");
+                if (!flag) return false;
+                std::fclose(flag);
+                hot_blocks = new (std::nothrow) HotBlock[hot_capacity];
+                if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "w")) {
+                    std::fprintf(out, "Wave108 counters=%s capacity=%u\n", hot_blocks ? "on" : "allocation_failed", hot_capacity);
+                    std::fclose(out);
+                }
+                return hot_blocks != nullptr;
+            }();
+            return enabled;
+        }
+        static unsigned long long weight(const HotBlock &b) {
+            return static_cast<unsigned long long>(b.hits) * b.length;
+        }
+        static void report_hot_blocks(kernel_system &kernel, kernel::process *process) {
+            if (!hot_enabled()) return;
+            using Clock = std::chrono::steady_clock;
+            static auto start = Clock::now();
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+            if (ms < 5000) return;
+            HotBlock top[12]{};
+            unsigned long long total = 0;
+            for (unsigned i = 0; i < hot_count; ++i) {
+                HotBlock b = hot_blocks[i];
+                hot_blocks[i].hits = 0;
+                total += weight(b);
+                if (weight(b) <= weight(top[11])) continue;
+                unsigned j = 11;
+                while (j && weight(b) > weight(top[j-1])) {
+                    top[j] = top[j-1];
+                    --j;
+                }
+                top[j] = b;
+            }
+            if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "a")) {
+                std::fprintf(out, "window_ms=%lld slots=%u skipped_total=%u estimated_insns=%llu\n",
+                    static_cast<long long>(ms), hot_count, hot_skipped, total);
+                for (const auto &b : top) {
+                    if (!b.hits) break;
+                    std::string module = "?";
+                    unsigned offset = 0;
+                    {
+                        const std::lock_guard<kernel_system> lock(kernel);
+                        for (const auto &obj : kernel.get_codeseg_list()) {
+                            if (!obj) continue;
+                            auto *seg = static_cast<kernel::codeseg *>(obj.get());
+                            const auto base = seg->get_code_run_addr(process);
+                            if (base && b.pc >= base && b.pc - base < seg->get_code_size()) {
+                                module = seg->name();
+                                offset = b.pc - base;
+                                break;
+                            }
+                        }
+                    }
+                    std::fprintf(out, "pc=%08X %c hits=%u len=%u est=%llu module_hint=%s+%X\n",
+                        b.pc, b.thumb ? 'T' : 'A', b.hits, b.length, weight(b), module.c_str(), offset);
+                }
+                std::fclose(out);
+            }
+            start = Clock::now();
+        }
+    }
+
+    extern "C" unsigned *vita_hot_slot(unsigned pc, unsigned thumb, unsigned **length) {
+        if (!hot_enabled()) return nullptr;
+        if (hot_count == hot_capacity) {
+            ++hot_skipped;
+            return nullptr;
+        }
+        auto &b = hot_blocks[hot_count++];
+        b = {pc, 0, 0, thumb};
+        *length = &b.length;
+        return &b.hits;
+    }
+#endif
+
     int system_impl::loop() {
         const std::lock_guard<std::mutex> guard(mut);
 
@@ -1234,6 +1323,7 @@ namespace eka2l1 {
 #ifdef __vita__
             vita_instructions += executed;
             vita_debug_add_instructions(executed);
+            if ((vita_loops & 31u) == 0) report_hot_blocks(*kern_, to_run->owning_process());
 #endif
             to_run->add_ticks(executed);
         }
