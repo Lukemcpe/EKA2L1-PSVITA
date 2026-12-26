@@ -1,6 +1,8 @@
 extern "C" void vita_perf_add_mem();
 #ifdef __vita__
 #include <chrono>
+#include "vita_rgb565.h"
+extern "C" void vita_rgb565_record(unsigned);
 extern "C" unsigned *vita_hot_slot(unsigned, unsigned, unsigned **);
 extern "C" bool vita_trace_arm_block(unsigned);
 extern "C" void vita_perf_add_comp(unsigned long long us);
@@ -695,6 +697,18 @@ namespace eka2l1::arm::r12l1 {
         }
 #endif
 
+#if defined(__vita__) && !R12L1_ENABLE_FUZZ
+        // All guest registers are materialized at this boundary. Never batch a
+        // different translation at the same PC or skip the final guest iteration.
+        const auto pc = cstate->gprs_[15];
+        if (vita_trace_arm_block(pc) && !(cstate->cpsr_ & CPSR_THUMB_FLAG_MASK)) {
+            const auto *block = get_block(pc);
+            if (block && block->vita_rgb565_) {
+                const unsigned n = rgb565::advance(*cstate, parent_->mem_cache_);
+                vita_rgb565_record(n);
+            }
+        }
+#endif
         df(cstate);
 
 #ifdef __vita__
@@ -1074,7 +1088,20 @@ namespace eka2l1::arm::r12l1 {
         // The decoder can stop before consuming an instruction on condition changes.
         if (hot_length) *hot_length = block->inst_count_;
         if (trace_arm) {
+            if (block->inst_count_ == rgb565::cost && block->size_ == sizeof(rgb565::pattern)
+                && rgb565::matches(ops, op_count)) {
+                FILE *off = std::fopen("ux0:data/eka2l1/rgb565.off", "r");
+                if (off) std::fclose(off);
+                else block->vita_rgb565_ = true;
+            }
             if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "a")) {
+                std::fprintf(out, "rgb565_enabled=%u backend=%s\n", unsigned(block->vita_rgb565_),
+#if defined(__ARM_NEON)
+                    "NEON"
+#else
+                    "scalar"
+#endif
+                );
                 std::fprintf(out, "ARM pc=%08X insns=%u host_bytes=%u captured=%u\n",
                     static_cast<unsigned>(addr), static_cast<unsigned>(block->inst_count_),
                     static_cast<unsigned>(block->translated_size_), op_count);
