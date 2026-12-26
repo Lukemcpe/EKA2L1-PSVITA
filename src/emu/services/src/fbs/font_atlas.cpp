@@ -156,7 +156,7 @@ namespace eka2l1::epoc {
 
         if (!atlas_data_) {
 #if defined(__vita__)
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[FONT] Atlas %dx%d font=%d bpp=%d bytes=%lu\n",
                     width, width, size_,

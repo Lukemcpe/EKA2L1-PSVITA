@@ -1,3 +1,4 @@
+#include "vita_launcher.h"
 
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/threadmgr/thread.h>
@@ -62,12 +63,11 @@ static std::atomic<unsigned> guest_dimensions{
 };
 
 static std::mutex debug_cpu_mutex;
-static unsigned long long debug_instructions = 0;
+static std::atomic<unsigned long long> debug_instructions{0};
 
 extern "C" void vita_debug_add_instructions(
     unsigned long long count) {
-    const std::lock_guard<std::mutex> guard(debug_cpu_mutex);
-    debug_instructions += count;
+    debug_instructions.fetch_add(count, std::memory_order_relaxed);
 }
 
 
@@ -96,13 +96,14 @@ static void debug_poll_buttons(unsigned buttons) {
 
 static void trace(const char *message) {
     debug_push(message);
-
+#if defined(EKA2L1_VITA_TRACE)
     FILE *file = fopen("ux0:data/eka2l1/core.log", "a");
     if (file) {
         fprintf(file, "%s\n", message);
         fflush(file);
         fclose(file);
     }
+#endif
 }
 
 
@@ -288,6 +289,82 @@ static eka2l1::window_server *get_window_server(eka2l1::kernel_system *kern) {
                 eka2l1::get_winserv_name_by_epocver(kern->get_epoc_version())));
     }
 
+#include <atomic>
+#include <chrono>
+static std::atomic<unsigned long long> g_perf_comp_cnt{0};
+static std::atomic<unsigned long long> g_perf_comp_us{0};
+static std::atomic<unsigned long long> g_perf_sync_cnt{0};
+static std::atomic<unsigned long long> g_perf_sync_us{0};
+static std::atomic<unsigned long long> g_perf_sync_bytes{0};
+static std::atomic<unsigned long long> g_perf_frames{0};
+static std::atomic<unsigned long long> g_perf_present_us{0};
+static std::atomic<unsigned long long> g_perf_loops{0};
+static std::atomic<unsigned long long> g_perf_active{0};
+static std::atomic<unsigned long long> g_perf_cpu_us{0};
+static std::atomic<unsigned long long> g_perf_insns{0};
+static std::atomic<unsigned long long> g_perf_egl_cnt{0};
+static std::atomic<unsigned long long> g_perf_egl_us{0};
+static std::atomic<unsigned long long> g_perf_mem_cnt{0};
+
+extern "C" void vita_perf_add_egl(unsigned long long us) {
+    g_perf_egl_cnt.fetch_add(1, std::memory_order_relaxed);
+    g_perf_egl_us.fetch_add(us, std::memory_order_relaxed);
+}
+
+extern "C" void vita_perf_add_mem() {
+    g_perf_mem_cnt.fetch_add(1, std::memory_order_relaxed);
+}
+
+extern "C" void vita_perf_add_loop(unsigned long long cpu_us, unsigned long long insns, int active) {
+    g_perf_loops.fetch_add(1, std::memory_order_relaxed);
+    if (active) {
+        g_perf_active.fetch_add(1, std::memory_order_relaxed);
+        g_perf_cpu_us.fetch_add(cpu_us, std::memory_order_relaxed);
+        g_perf_insns.fetch_add(insns, std::memory_order_relaxed);
+    }
+}
+
+extern "C" void vita_perf_add_comp(unsigned long long us) {
+    g_perf_comp_cnt.fetch_add(1, std::memory_order_relaxed);
+    g_perf_comp_us.fetch_add(us, std::memory_order_relaxed);
+}
+
+extern "C" void vita_perf_add_sync(unsigned long long us, unsigned long long bytes) {
+    g_perf_sync_cnt.fetch_add(1, std::memory_order_relaxed);
+    g_perf_sync_us.fetch_add(us, std::memory_order_relaxed);
+    g_perf_sync_bytes.fetch_add(bytes, std::memory_order_relaxed);
+}
+
+static void vita_perf_maybe_flush() {
+    static auto last = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count();
+    if (ms < 2000)
+        return;
+    last = now;
+    auto frames = g_perf_frames.exchange(0, std::memory_order_relaxed);
+    auto present_us = g_perf_present_us.exchange(0, std::memory_order_relaxed);
+    auto comp_cnt = g_perf_comp_cnt.exchange(0, std::memory_order_relaxed);
+    auto comp_us = g_perf_comp_us.exchange(0, std::memory_order_relaxed);
+    auto sync_cnt = g_perf_sync_cnt.exchange(0, std::memory_order_relaxed);
+    auto sync_us = g_perf_sync_us.exchange(0, std::memory_order_relaxed);
+    auto sync_bytes = g_perf_sync_bytes.exchange(0, std::memory_order_relaxed);
+    auto loops = g_perf_loops.exchange(0, std::memory_order_relaxed);
+    auto active = g_perf_active.exchange(0, std::memory_order_relaxed);
+    auto cpu_us = g_perf_cpu_us.exchange(0, std::memory_order_relaxed);
+    auto insns = g_perf_insns.exchange(0, std::memory_order_relaxed);
+    auto egl_cnt = g_perf_egl_cnt.exchange(0, std::memory_order_relaxed);
+    auto egl_us = g_perf_egl_us.exchange(0, std::memory_order_relaxed);
+    auto mem_cnt = g_perf_mem_cnt.exchange(0, std::memory_order_relaxed);
+    if (FILE *f = fopen("ux0:data/eka2l1/perf.log", "a")) {
+        fprintf(f, "win=%lldms frames=%llu present=%.1fms comp=%llu(%.1fms) sync=%llu(%.1fms,%lluB) loops=%llu active=%llu cpu=%.1fms insns=%llu egl=%llu(%.1fms) mem=%llu\n",
+            (long long)ms, frames, present_us / 1000.0,
+            comp_cnt, comp_us / 1000.0,
+            sync_cnt, sync_us / 1000.0, sync_bytes, loops, active, cpu_us / 1000.0, insns, egl_cnt, egl_us / 1000.0, mem_cnt);
+        fclose(f);
+    }
+}
+
 static void vita_present_screen(
     eka2l1::drivers::graphics_driver *driver,
     eka2l1::epoc::screen *scr
@@ -297,6 +374,16 @@ static void vita_present_screen(
 
     static std::mutex present_mutex;
     const std::lock_guard<std::mutex> guard(present_mutex);
+    struct PerfScope {
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~PerfScope() {
+            auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - t0).count();
+            g_perf_frames.fetch_add(1, std::memory_order_relaxed);
+            g_perf_present_us.fetch_add(static_cast<unsigned long long>(us), std::memory_order_relaxed);
+            vita_perf_maybe_flush();
+        }
+    } _perf_scope;
 
     const auto &mode = scr->current_mode();
 
@@ -387,7 +474,6 @@ static void vita_present_screen(
 
     auto commands = builder.retrieve_command_list();
     driver->submit_command_list(commands);
-    driver->wait_for(&status);
 }
 
 
@@ -432,6 +518,7 @@ static void vita_poll_touch(eka2l1::window_server *ws) {
 
         ws->queue_input_from_driver(evt);
 
+#if defined(EKA2L1_VITA_TRACE)
         if (action != mouse_action_repeat) {
             if (FILE *f = fopen(
                     "ux0:data/eka2l1/core.log", "a")) {
@@ -440,6 +527,7 @@ static void vita_poll_touch(eka2l1::window_server *ws) {
                 fclose(f);
             }
         }
+#endif
     };
 
     SceTouchData data{};
@@ -684,7 +772,12 @@ int main() {
 
         eka2l1::config::state conf;
         conf.storage = eka2l1::host_path("ux0:data/eka2l1");
-        conf.cpu_backend = "dyncom";
+        if (FILE *f = fopen("ux0:data/eka2l1/jit.txt", "r")) {
+            fclose(f);
+            conf.cpu_backend = "r12l1";
+        } else {
+            conf.cpu_backend = "dyncom";
+        }
         conf.enable_gdbstub = false;
         conf.log_ipc = false;
 
@@ -695,7 +788,12 @@ int main() {
         }
         conf.enable_upnp = false;
         conf.cpu_load_save = false;
-        conf.enable_hw_gles1 = false;
+        if (FILE *f = fopen("ux0:data/eka2l1/sw_gles1.txt", "r")) {
+            fclose(f);
+            conf.enable_hw_gles1 = false;
+        } else {
+            conf.enable_hw_gles1 = true;
+        }
 
         trace("Creating app settings");
         eka2l1::config::app_settings settings(&conf);
@@ -1079,6 +1177,7 @@ if (alserv) {
         "[APP] Launch UID: 0x%08X", uid);
     trace(info);
 
+    uid = vita_launcher::run_launcher(emulator, alserv, uid);
     debug_uid.store(uid);
     auto *reg = alserv->get_registration(uid);
 

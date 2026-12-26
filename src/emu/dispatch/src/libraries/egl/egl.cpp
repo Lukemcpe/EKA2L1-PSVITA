@@ -1,3 +1,21 @@
+#ifdef __vita__
+#include <cstdio>
+static inline void _vita_egl_once(const char *tag, bool &flag) {
+    if (flag) return;
+    flag = true;
+    if (FILE *f = fopen("ux0:data/eka2l1/egl_trace.log", "a")) {
+        fprintf(f, "[EGL] %s\n", tag);
+        fclose(f);
+    }
+}
+#define VITA_EGL_ONCE(name) do { static bool _f = false; _vita_egl_once(name, _f); } while (0)
+#else
+#define VITA_EGL_ONCE(name) do {} while (0)
+#endif
+#ifdef __vita__
+#include <chrono>
+extern "C" void vita_perf_add_egl(unsigned long long us);
+#endif
 /*
  * Copyright (c) 2022 EKA2L1 Team.
  * 
@@ -90,6 +108,7 @@ namespace eka2l1::dispatch {
     }
 
     BRIDGE_FUNC_LIBRARY(egl_display, egl_get_display_emu, std::int32_t display_index) {
+        VITA_EGL_ONCE("get_display");
         dispatcher *dp = sys->get_dispatcher();
 
         if (display_index == 0) {
@@ -105,6 +124,7 @@ namespace eka2l1::dispatch {
     }
 
     BRIDGE_FUNC_LIBRARY(egl_boolean, egl_initialize_emu, egl_display display, std::int32_t *major, std::int32_t *minor) {
+        VITA_EGL_ONCE("initialize");
         if (major) {
             *major = EGL_MAJOR_VERSION_EMU;
         }
@@ -141,6 +161,7 @@ namespace eka2l1::dispatch {
     }
     
     BRIDGE_FUNC_LIBRARY(egl_boolean, egl_choose_config_emu, egl_display display, std::int32_t *attrib_lists, egl_config *configs, std::int32_t config_array_size, std::int32_t *num_config_choosen) {
+        VITA_EGL_ONCE("choose_config");
         if (!attrib_lists) {
             egl_push_error(sys, EGL_BAD_ATTRIBUTE_EMU);
             return EGL_FALSE;
@@ -251,6 +272,7 @@ namespace eka2l1::dispatch {
     }
 
     BRIDGE_FUNC_LIBRARY(egl_surface_handle, egl_create_window_surface_emu, egl_display display, std::uint32_t choosen_config_value, utils::window_client_interface *win, std::int32_t *additional_attribs) {
+        VITA_EGL_ONCE("create_window_surface");
         drivers::graphics_driver *driver = sys->get_graphics_driver();
         kernel_system *kern = sys->get_kernel_system();
         dispatcher *dp = sys->get_dispatcher();
@@ -515,6 +537,7 @@ namespace eka2l1::dispatch {
     }
 
     BRIDGE_FUNC_LIBRARY(egl_context_handle, egl_create_context_emu, egl_display display, std::uint32_t choosen_config_value, egl_context_handle shared_context, std::int32_t *additional_attribs_) {
+        VITA_EGL_ONCE("create_context");
         dispatcher *dp = sys->get_dispatcher();
         dispatch::egl_controller &controller = dp->get_egl_controller();
 
@@ -601,6 +624,7 @@ namespace eka2l1::dispatch {
     }
 
     BRIDGE_FUNC_LIBRARY(egl_boolean, egl_make_current_emu, egl_display display, egl_surface_handle read_surface, egl_surface_handle write_surface, egl_context_handle context) {
+        VITA_EGL_ONCE("make_current");
         dispatcher *dp = sys->get_dispatcher();
         dispatch::egl_controller &controller = dp->get_egl_controller();
         kernel_system *kern = sys->get_kernel_system();
@@ -681,6 +705,17 @@ namespace eka2l1::dispatch {
     }
     
     BRIDGE_FUNC_LIBRARY(egl_boolean, egl_swap_buffers_emu, egl_display display, egl_surface_handle handle) {
+        VITA_EGL_ONCE("swap_buffers");
+#ifdef __vita__
+        struct _VitaEglPerf {
+            std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+            ~_VitaEglPerf() {
+                vita_perf_add_egl(static_cast<unsigned long long>(
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - t0).count()));
+            }
+        } _vita_egl_perf;
+#endif
         dispatcher *dp = sys->get_dispatcher();
         dispatch::egl_controller &controller = dp->get_egl_controller();
 
@@ -1076,6 +1111,7 @@ namespace eka2l1::dispatch {
     }
     
     BRIDGE_FUNC_LIBRARY(address, egl_get_proc_address_emu, const char *procname) {
+        VITA_EGL_ONCE("get_proc_address");
         // Safe check: Make sure it's not searching for anything else other than GL and EGL
         if (!procname) {
             return 0;

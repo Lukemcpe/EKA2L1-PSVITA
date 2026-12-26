@@ -145,7 +145,7 @@ namespace eka2l1 {
 #endif
 
 #ifdef __vita__
-        if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+        if (FILE *f = static_cast<FILE *>(nullptr)) {
             fprintf(f, "[TIMER] Thread started\\n");
             fclose(f);
         }
@@ -222,7 +222,7 @@ namespace eka2l1 {
                 static unsigned long fired = 0;
                 ++fired;
                 if (fired <= 50 || fired % 1000 == 0) {
-                    if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                    if (FILE *f = static_cast<FILE *>(nullptr)) {
                         fprintf(f,
                             "[TIMER] Fired #%lu type=%d now=%llu\\n",
                             fired, evt.event_type,

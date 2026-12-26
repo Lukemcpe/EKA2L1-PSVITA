@@ -58,8 +58,6 @@ class vita_output_stream final : public audio_output_stream {
             auto deadline =
                 std::chrono::steady_clock::now() + period;
 
-            std::fill(buffer.begin(), buffer.end(), 0);
-
             size_t produced = 0;
 
             bool active = !paused_.load()
@@ -70,19 +68,25 @@ class vita_output_stream final : public audio_output_stream {
                     callback_(buffer.data(), frames),
                     frames);
 
-                std::fill(
-                    buffer.begin() + produced * channels,
-                    buffer.end(), 0);
+                if (produced < static_cast<size_t>(frames)) {
+                    std::fill(
+                        buffer.begin() + produced * channels,
+                        buffer.end(), 0);
+                }
 
                 position_.fetch_add(produced);
+            } else {
+                std::fill(buffer.begin(), buffer.end(), 0);
             }
 
             if (port_ >= 0) {
                 float gain = volume_.load();
 
-                for (auto &sample : buffer) {
-                    sample = static_cast<int16_t>(
-                        sample * gain);
+                if (gain < 0.999f || gain > 1.001f) {
+                    for (auto &sample : buffer) {
+                        sample = static_cast<int16_t>(
+                            sample * gain);
+                    }
                 }
 
                 int result = sceAudioOutOutput(

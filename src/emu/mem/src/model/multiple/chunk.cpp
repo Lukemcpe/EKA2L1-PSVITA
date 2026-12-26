@@ -354,7 +354,7 @@ namespace eka2l1::mem {
 
             if (offset == -1 || max_page != requested_pages) {
 #if defined(__vita__)
-                if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                if (FILE *f = static_cast<FILE *>(nullptr)) {
                     fprintf(f,
                         "[MEM] Guest allocation FAILED: size=%lu pages=%d available=%d offset=%d flags=0x%x\n",
                         static_cast<unsigned long>(create_info.size),
@@ -410,7 +410,7 @@ namespace eka2l1::mem {
 
         if (!host_base_) {
 #if defined(__vita__)
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[MEM] Host allocation FAILED: size=%lu base=0x%x\n",
                     static_cast<unsigned long>(max_size_),

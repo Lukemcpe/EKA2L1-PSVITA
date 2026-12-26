@@ -1,3 +1,8 @@
+extern "C" void vita_perf_add_mem();
+#ifdef __vita__
+#include <chrono>
+extern "C" void vita_perf_add_comp(unsigned long long us);
+#endif
 #include <cstdio>
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
@@ -59,7 +64,7 @@ namespace eka2l1::arm::r12l1 {
         static bool first = true;
         if (first) {
             first = false;
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[JIT] Lookup entered PC=0x%08X\n",
                     (unsigned)addr);
                 fclose(f);
@@ -76,7 +81,7 @@ namespace eka2l1::arm::r12l1 {
         first = false;
 
         if (report) {
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[JIT] Compile entered PC=0x%08X\n",
                     (unsigned)addr);
                 fclose(f);
@@ -84,11 +89,19 @@ namespace eka2l1::arm::r12l1 {
         }
 #endif
 
+#ifdef __vita__
+        const auto _perf_t0 = std::chrono::steady_clock::now();
+#endif
         auto *result = self->compile_new_block(state, addr);
+#ifdef __vita__
+        vita_perf_add_comp(static_cast<unsigned long long>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - _perf_t0).count()));
+#endif
 
 #ifdef __vita__
         if (report) {
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[JIT] Compile returned block=%p\n",
                     (void *)result);
                 fclose(f);
@@ -410,6 +423,9 @@ namespace eka2l1::arm::r12l1 {
     }
 
     std::uint32_t dashixiong_block::read_dword(const vaddress addr) {
+#ifdef __vita__
+        vita_perf_add_mem();
+#endif
         std::uint32_t value = 0;
         bool res = parent_->read_32bit(addr, &value);
 
@@ -472,6 +488,9 @@ namespace eka2l1::arm::r12l1 {
     }
 
     void dashixiong_block::write_dword(const vaddress addr, std::uint32_t dat) {
+#ifdef __vita__
+        vita_perf_add_mem();
+#endif
         bool result = parent_->write_32bit(addr, &dat);
 
         if (!result) {
@@ -606,8 +625,7 @@ namespace eka2l1::arm::r12l1 {
         first_dispatch = false;
 
         if (report) {
-            if (FILE *f = fopen(
-                    "ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[JIT] First dispatch=%p state=%p guest_pc=0x%08X cpsr=0x%08X\\n",
                     (void *)dispatch_func_, (void *)cstate,
@@ -634,8 +652,7 @@ namespace eka2l1::arm::r12l1 {
 
         if (!decoder_initialized) {
             auto log_decoder = [](const char *msg) {
-                if (FILE *f = fopen(
-                        "ux0:data/eka2l1/core.log", "a")) {
+                if (FILE *f = static_cast<FILE *>(nullptr)) {
                     fprintf(f, "[JIT-DEC] %s\n", msg);
                     fclose(f);
                 }
@@ -680,8 +697,7 @@ namespace eka2l1::arm::r12l1 {
 
 #ifdef __vita__
         if (report) {
-            if (FILE *f = fopen(
-                    "ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[JIT] First dispatch returned\\n");
                 fclose(f);
             }
@@ -845,8 +861,7 @@ namespace eka2l1::arm::r12l1 {
 
         auto mark = [&](const char *msg) {
             if (!report) return;
-            if (FILE *f = fopen(
-                    "ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[JIT-C] %s\n", msg);
                 fclose(f);
             }
@@ -854,8 +869,7 @@ namespace eka2l1::arm::r12l1 {
 
         mark("Compiler started");
         if (report) {
-            if (FILE *f = fopen(
-                    "ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[JIT-C] Free code space=%u\n",
                     (unsigned)get_space_left());
                 fclose(f);
@@ -968,8 +982,7 @@ namespace eka2l1::arm::r12l1 {
 
 #ifdef __vita__
             if (report && ++inst_count <= 32) {
-                if (FILE *f = fopen(
-                        "ux0:data/eka2l1/core.log", "a")) {
+                if (FILE *f = static_cast<FILE *>(nullptr)) {
                     fprintf(f,
                         "[JIT-C] PC=%08X opcode=%08X\n",
                         (unsigned)(addr + block->size_),
@@ -1032,8 +1045,7 @@ namespace eka2l1::arm::r12l1 {
             const double seconds =
                 (prof_end - prof_last_us) / 1000000.0;
 
-            if (FILE *f = fopen(
-                    "ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[JIT-PROF] interval=%.2fs blocks=%llu "
                     "blocks/s=%.1f flushes=%llu "

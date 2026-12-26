@@ -8,7 +8,7 @@ extern "C" bool vita_debug_is_visible();
 #if defined(__vita__)
 #include <cstdio>
 static void vita_gpu_trace(const char *msg) {
-    FILE *f = std::fopen("ux0:data/eka2l1/core.log", "a");
+    FILE *f = static_cast<FILE *>(nullptr);
     if (f) {
         std::fprintf(f, "[OGL] %s\n", msg);
         std::fflush(f);

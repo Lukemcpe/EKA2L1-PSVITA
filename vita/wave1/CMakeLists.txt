@@ -28,6 +28,11 @@ set(CMAKE_CXX_EXTENSIONS ON)
 add_compile_definitions(_POSIX_C_SOURCE=200809L _DEFAULT_SOURCE _GNU_SOURCE)
 add_compile_options(-fno-short-enums)
 
+if (NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+add_compile_options(-O2 -mcpu=cortex-a9 -mfpu=neon)
+
 set(EKA2L1_VITA ON CACHE BOOL "" FORCE)
 set(EKA2L1_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(EKA2L1_BUILD_TESTS OFF CACHE BOOL "" FORCE)

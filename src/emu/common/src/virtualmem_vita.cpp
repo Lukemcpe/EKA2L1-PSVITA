@@ -1,3 +1,5 @@
+#include <chrono>
+extern "C" void vita_perf_add_sync(unsigned long long us, unsigned long long bytes);
 #include <psp2/kernel/sysmem.h>
 #include <unordered_map>
 #include <mutex>
@@ -21,12 +23,18 @@ namespace eka2l1::common {
     static void memory_trace(const char *event,
                              std::size_t size,
                              int result) {
+#if !defined(EKA2L1_VITA_TRACE)
+        (void)event;
+        (void)size;
+        (void)result;
+        return;
+#else
         SceKernelFreeMemorySizeInfo info{};
         info.size = sizeof(info);
 
         int status = sceKernelGetFreeMemorySize(&info);
 
-        if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+        if (FILE *f = static_cast<FILE *>(nullptr)) {
             fprintf(f,
                 "[RAM] %s size=%lu result=0x%08x query=%d user=%d KiB cdram=%d KiB phycont=%d KiB\n",
                 event,
@@ -44,6 +52,7 @@ namespace eka2l1::common {
                 (unsigned long)(heap.fordblks / 1024));
             fclose(f);
         }
+#endif
     }
 
     void *map_memory(const std::size_t size) {
@@ -209,7 +218,7 @@ namespace eka2l1::common {
         std::lock_guard<std::mutex> lock(jit_mutex);
         jit_blocks[base] = {size, uid};
 
-        if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+        if (FILE *f = static_cast<FILE *>(nullptr)) {
             fprintf(f, "[JIT] Registered base=%p size=%lu uid=0x%08X\n",
                 base, (unsigned long)size, (unsigned)uid);
             fclose(f);
@@ -242,13 +251,18 @@ namespace eka2l1::common {
                 size > entry.second.size - offset)
                 continue;
 
+            const auto _perf_t0 = std::chrono::steady_clock::now();
             int rc = sceKernelSyncVMDomain(
                 entry.second.uid, start, size);
+            vita_perf_add_sync(static_cast<unsigned long long>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - _perf_t0).count()),
+                static_cast<unsigned long long>(size));
 
             if (rc >= 0)
                 return;
 
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[JIT] Sync FAILED uid=0x%08X addr=%p size=%lu rc=0x%08X\n",
                     (unsigned)entry.second.uid, start,
@@ -259,7 +273,7 @@ namespace eka2l1::common {
             std::abort();
         }
 
-        if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+        if (FILE *f = static_cast<FILE *>(nullptr)) {
             fprintf(f, "[JIT] Unknown block addr=%p size=%lu\n",
                 start, (unsigned long)size);
             fclose(f);

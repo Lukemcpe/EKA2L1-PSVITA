@@ -28,8 +28,7 @@ namespace eka2l1::arm::r12l1 {
 
         auto mark = [](const char *msg) {
 #ifdef __vita__
-            if (FILE *f = fopen(
-                    "ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f, "[ARM-TABLE] %s\n", msg);
                 fclose(f);
             }

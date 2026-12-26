@@ -1,4 +1,8 @@
 #ifdef __vita__
+#include <chrono>
+extern "C" void vita_perf_add_loop(unsigned long long cpu_us, unsigned long long insns, int active);
+#endif
+#ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
 #endif
 #include <cstdio>
@@ -12,7 +16,7 @@ extern "C" void vita_debug_add_instructions(
 #include <cstdio>
 
 static void vita_rom_trace(const char *msg) {
-    FILE *f = std::fopen("ux0:data/eka2l1/core.log", "a");
+    FILE *f = static_cast<FILE *>(nullptr);
     if (f) {
         std::fprintf(f, "[ROM] %s\n", msg);
         std::fflush(f);
@@ -752,8 +756,7 @@ namespace eka2l1 {
             cpu_type = arm_emulator_type::r12l1;
         }
 
-        if (auto *f = std::fopen(
-                "ux0:data/eka2l1/core.log", "a")) {
+        if (auto *f = static_cast<FILE *>(nullptr)) {
             std::fprintf(f, "[CPU] Backend: %s\n",
                 cpu_type == arm_emulator_type::r12l1
                     ? "R12L1 JIT" : "Dyncom");
@@ -1162,7 +1165,7 @@ namespace eka2l1 {
             ++vita_idle;
 
         if (vita_loops <= 10 || vita_loops % 10000 == 0) {
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[SCHED] loops=%lu active=%lu idle=%lu instructions=%llu thread=%p\\n",
                     vita_loops, vita_active, vita_idle,
@@ -1200,9 +1203,23 @@ namespace eka2l1 {
             }
         }
 
+#ifdef __vita__
+        if (to_run == nullptr) {
+            vita_perf_add_loop(0, 0, 0);
+        }
+#endif
         if (to_run != nullptr) {
             if (!should_step) {
+#ifdef __vita__
+                const auto _perf_cpu_t0 = std::chrono::steady_clock::now();
                 cpu->run(to_run->get_execution_budget());
+                vita_perf_add_loop(static_cast<unsigned long long>(
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - _perf_cpu_t0).count()),
+                    cpu->get_num_instruction_executed(), 1);
+#else
+                cpu->run(to_run->get_execution_budget());
+#endif
             } else {
                 cpu->step();
 

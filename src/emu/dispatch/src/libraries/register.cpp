@@ -1,3 +1,4 @@
+#include <cstdio>
 /*
  * Copyright (c) 2021 EKA2L1 Team.
  * 
@@ -54,7 +55,18 @@ namespace eka2l1::dispatch::libraries {
                 disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\FEATMGR.DLL"), FEATMGR_PATCH_INFOS, FEATMGR_PATCH_COUNT);
             }
 
-            if (conf->enable_hw_gles1) {
+            if (FILE *df = fopen("ux0:data/eka2l1/egl_diag.log", "w")) {
+                fprintf(df, "branch=epoc91+ epoc=%d enable_hw_gles1=%d\n",
+                    (int)kern->get_epoc_version(), conf->enable_hw_gles1 ? 1 : 0);
+                if (conf->enable_hw_gles1) {
+                    bool b1 = disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libgles_cm.dll"), LIBGLES_CM_PATCH_INFOS, LIBGLES_CM_PATCH_COUNT);
+                    bool b2 = disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libegl.dll"), LIBEGL_PATCH_INFOS, LIBEGL_PATCH_COUNT);
+                    bool b3 = disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libglesv1_cm.dll"), LIBGLES_V1_CM_PATCH_INFOS, LIBGLES_V1_CM_PATCH_COUNT);
+                    bool b4 = disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libglesv2.dll"), LIBGLESV2_PATCH_INFOS, LIBGLESV2_PATCH_COUNT);
+                    fprintf(df, "libgles_cm=%d libegl=%d libglesv1_cm=%d libglesv2=%d\n", b1, b2, b3, b4);
+                }
+                fclose(df);
+            } else if (conf->enable_hw_gles1) {
                 disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libgles_cm.dll"), LIBGLES_CM_PATCH_INFOS, LIBGLES_CM_PATCH_COUNT);
                 disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libegl.dll"), LIBEGL_PATCH_INFOS, LIBEGL_PATCH_COUNT);
                 disp->patch_libraries(guest_path(u"Z:\\Sys\\Bin\\libglesv1_cm.dll"), LIBGLES_V1_CM_PATCH_INFOS, LIBGLES_V1_CM_PATCH_COUNT);

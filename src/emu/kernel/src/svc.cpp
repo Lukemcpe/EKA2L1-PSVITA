@@ -1554,7 +1554,7 @@ namespace eka2l1::epoc {
                 create_info.max_size = 16 * 1024 * 1024;
             }
 
-            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            if (FILE *f = static_cast<FILE *>(nullptr)) {
                 fprintf(f,
                     "[CHUNK] Requested=%lu bottom=%lu top=%lu actual=%lu att=0x%x\\n",
                     static_cast<unsigned long>(original_max),

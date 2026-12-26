@@ -28,7 +28,7 @@
 
 #if defined(__vita__)
 static void vita_ws_trace(const char *event, const void *driver) {
-    if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+    if (FILE *f = static_cast<FILE *>(nullptr)) {
         fprintf(f, "[WS SCHED] %s driver=%p\n", event, driver);
         fclose(f);
     }
