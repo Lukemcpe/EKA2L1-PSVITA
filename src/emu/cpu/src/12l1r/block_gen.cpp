@@ -1,6 +1,7 @@
 extern "C" void vita_perf_add_mem();
 #ifdef __vita__
 #include <chrono>
+extern "C" unsigned *vita_hot_slot(unsigned, unsigned, unsigned **);
 extern "C" void vita_perf_add_comp(unsigned long long us);
 #endif
 #include <cstdio>
@@ -947,6 +948,15 @@ namespace eka2l1::arm::r12l1 {
 
         set_cc(common::CC_AL);
 
+#ifdef __vita__
+        unsigned *hot_length = nullptr;
+        if (auto *hits = vita_hot_slot(addr, is_thumb, &hot_length)) {
+            MOVI2R(ALWAYS_SCRATCH1, reinterpret_cast<std::uint32_t>(hits));
+            LDR(ALWAYS_SCRATCH2, ALWAYS_SCRATCH1, 0);
+            ADD(ALWAYS_SCRATCH2, ALWAYS_SCRATCH2, 1);
+            STR(ALWAYS_SCRATCH2, ALWAYS_SCRATCH1, 0);
+        }
+#endif
         // Restore CPSR here.
         mark("Before CPSR restore");
         visitor->emit_cpsr_restore_nzcvq();
@@ -1018,6 +1028,9 @@ namespace eka2l1::arm::r12l1 {
                 inst_size = 4;
             }
 
+#ifdef __vita__
+            if (hot_length) ++*hot_length;
+#endif
             visitor->cycle_next(inst_size);
         } while (should_continue);
 
