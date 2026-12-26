@@ -1148,6 +1148,7 @@ namespace eka2l1 {
         struct SliceTotals {
             unsigned long long run_us = 0, matched_us = 0, mixed_us = 0, ticks = 0;
             unsigned matched = 0, mixed = 0;
+            unsigned native_pixels = 0, native_calls = 0, native_misses = 0;
         };
         static SliceTotals slices;
         static unsigned focus_pc(FILE *flag) {
@@ -1194,7 +1195,7 @@ namespace eka2l1 {
                     hot_blocks = new (std::nothrow) HotBlock[hot_capacity];
                 }
                 if (FILE *out = std::fopen("ux0:data/eka2l1/hot.log", "w")) {
-                    std::fprintf(out, "Wave109 counters=%s capacity=%u arm_pc=%08X\n",
+                    std::fprintf(out, "Wave110 counters=%s capacity=%u arm_pc=%08X\n",
                         hot_blocks ? "on" : "allocation_failed", focus.pc ? 1u : hot_capacity, focus.pc);
                     std::fclose(out);
                 }
@@ -1229,6 +1230,8 @@ namespace eka2l1 {
                 std::fprintf(out, "window_ms=%lld slots=%u skipped_total=%u estimated_insns=%llu\n",
                     static_cast<long long>(ms), hot_count, hot_skipped, total);
                 if (focus.pc) {
+                    std::fprintf(out, "native_pixels=%u native_calls=%u native_misses=%u\n",
+                        slices.native_pixels, slices.native_calls, slices.native_misses);
                     std::fprintf(out, "focus_hits=%u len=%u ticks=%llu run_us=%llu matched_us=%llu mixed_us=%llu matched=%u mixed=%u\n",
                         top[0].hits, focus.length, slices.ticks, slices.run_us, slices.matched_us,
                         slices.mixed_us, slices.matched, slices.mixed);
@@ -1258,6 +1261,14 @@ namespace eka2l1 {
             slices = {};
             start = Clock::now();
         }
+    }
+
+    extern "C" void vita_rgb565_record(unsigned pixels) {
+        // The skipped iterations also count towards focus hits and CPU ticks.
+        focus.hits += pixels;
+        slices.native_pixels += pixels;
+        if (pixels) ++slices.native_calls;
+        else ++slices.native_misses;
     }
 
     extern "C" bool vita_trace_arm_block(unsigned pc) {
